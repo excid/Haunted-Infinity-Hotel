@@ -292,7 +292,7 @@ if __name__ == "__main__":
             continue
         if cmd[0] == "9":
             break
-        elif cmd[0] == "1" and len(cmd) == 3:
+        elif cmd[0] == "1":
             all_chanel = []
             while True:
                 try:
@@ -305,7 +305,7 @@ if __name__ == "__main__":
                     break
 
             for i in all_chanel:
-                ch, count = all_chanel[0], all_chanel[1]
+                ch, count = i[0], i[1]
                 hotel.add_by_channel(ch, count)
                 
         elif cmd[0] == "2" and len(cmd) == 2:
