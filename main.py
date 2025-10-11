@@ -319,5 +319,4 @@ if __name__ == "__main__":
         else:
             print("Invalid command")
             
-        print(hotel.channel_ranges)
     print("Thank")
