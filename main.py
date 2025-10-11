@@ -293,8 +293,21 @@ if __name__ == "__main__":
         if cmd[0] == "9":
             break
         elif cmd[0] == "1" and len(cmd) == 3:
-            ch, count = cmd[1], int(cmd[2])
-            hotel.add_by_channel(ch, count)
+            all_chanel = []
+            while True:
+                try:
+                    inp = input(f"Add Chanel (press n to cancel) chanel = {len(all_chanel) + 1} <Number of guest> = ")
+                    if inp.lower() == "n":
+                        break
+                    all_chanel.append([len(all_chanel), int(inp)])
+                except:
+                    print("Invalid Inp")
+                    break
+
+            for i in all_chanel:
+                ch, count = all_chanel[0], all_chanel[1]
+                hotel.add_by_channel(ch, count)
+                
         elif cmd[0] == "2" and len(cmd) == 2:
             gid = int(cmd[1])
             room = hotel.search_by_guest(gid)
