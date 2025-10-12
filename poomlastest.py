@@ -111,6 +111,9 @@ class HilbertHotelLazy:
             hierarchy_data = [int(x) for x in hierarchy_str.split('/')]
             if not hierarchy_data: raise ValueError
             count = prod(hierarchy_data)
+            if count == 0:
+                print("⚠️ Cannot add 0 guests.")
+                return False
         except (ValueError, IndexError):
             print("❌ Invalid hierarchy format. Example: '10/10/10/10/10'")
             self._tend("add", t0)
