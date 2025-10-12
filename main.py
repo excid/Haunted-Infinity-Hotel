@@ -104,14 +104,28 @@ class HilbertHotelLazy:
     def add(self, hierarchy_str: str) -> bool:
         t0 = self._tstart()  # start timing
         try:
-            hierarchy_data = [int(x) for x in hierarchy_str.split('/')]  # parse capacities like "10/10/5"
-            if not hierarchy_data: raise ValueError
-            count = prod(hierarchy_data)  # total guests to add (Cartesian product size)
-            if count == 0:                # disallow zero‑sized batches
+            # 1. แยกสตริงด้วย '/' ออกมาเป็นลิสต์ก่อน
+            parts = hierarchy_str.split('/')
+
+            # 2. ✅ ตรวจสอบว่าลิสต์มีสมาชิก 5 ตัวหรือไม่
+            if len(parts) != 5:
+                # ถ้าไม่ครบ 5 ให้โยน Error ออกไปเพื่อให้บล็อก except จัดการ
+                raise ValueError("ต้องระบุตัวเลข 5 ชุดพอดี คั่นด้วย '/'")
+
+            # 3. ถ้าผ่านการตรวจสอบ ค่อยแปลงเป็นตัวเลข (เหมือนเดิม)
+            hierarchy_data = [int(x) for x in parts]
+            
+            # ส่วนที่เหลือของโค้ด...
+            count = prod(hierarchy_data)
+            if count == 0:
                 print("⚠️ Cannot add 0 guests.")
                 self._tend("add", t0)
                 return False
-        except (ValueError, IndexError):
+            
+            # ... (ส่วนที่เรียกฟังก์ชันเพิ่มแขกต่อไป) ...
+
+        except ValueError as e:
+            # บล็อกนี้จะจับ Error ได้ทั้งกรณีแปลงเป็น int ไม่ได้ และกรณีที่ไม่ครบ 5 ตัว
             print("❌ Invalid hierarchy format. Example: '10/10/10/10/10'")
             self._tend("add", t0)
             return False
