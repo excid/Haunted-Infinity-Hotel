@@ -203,42 +203,38 @@ class HilbertHotelLazy:
 
     def search_by_hierarchy(self, add_id: int, address_str: str) -> Optional[Tuple[str, int]]:
         t0 = self._tstart()
-        segments = self.channel_ranges.get(add_id)  # fetch batch segments by Add ID
+        segments = self.channel_ranges.get(add_id)
         if not segments:
-            self._tend("search_by_hierarchy", t0)
-            return None
+            self._tend("search_by_hierarchy", t0); return None
 
-        master_seg = segments[0]                    # the batch’s original segment (may have been split later)
+        master_seg = segments[0]
         original_start_id = master_seg.original_start_id
         hierarchy_data = master_seg.hierarchy_data
 
         try:
-            # Convert address like "3/1/10" into zero‑based indices relative to capacities.
             address = [int(x) - 1 for x in address_str.split('/')]
             if len(address) != len(hierarchy_data):
-                self._tend("search_by_hierarchy", t0)
-                return None
+                self._tend("search_by_hierarchy", t0); return None
         except (ValueError, IndexError):
-            self._tend("search_by_hierarchy", t0)
-            return None
+            self._tend("search_by_hierarchy", t0); return None
 
-        # Map multi‑dimensional address to linear index (row‑major with varying unit sizes)
+        # O(m) linear index via stride accumulation
         linear_idx = 0
-        for i in range(len(address)):
-            if not (0 <= address[i] < hierarchy_data[i]):  # bounds check
-                self._tend("search_by_hierarchy", t0)
-                return None
-            unit_size = prod(hierarchy_data[:i]) if i > 0 else 1  # stride at this level
-            linear_idx += address[i] * unit_size
+        stride = 1
+        for i, a in enumerate(address):
+            cap = hierarchy_data[i]
+            if not (0 <= a < cap):
+                self._tend("search_by_hierarchy", t0); return None
+            linear_idx += a * stride
+            stride *= cap
 
-        target_gid = original_start_id + linear_idx                 # absolute gid inside the batch
-        actual_seg = self._index_find_segment_by_gid(target_gid)    # locate which (possibly split) segment holds it
-        if not actual_seg:
-            self._tend("search_by_hierarchy", t0)
-            return None
+        target_gid = original_start_id + linear_idx
+        seg = self._index_find_segment_by_gid(target_gid)   # O(log s)
+        if not seg:
+            self._tend("search_by_hierarchy", t0); return None
 
-        local_idx_1_based = target_gid - actual_seg.start_id + 1    # 1‑based index within that segment
-        room = (-(actual_seg.old_offset + local_idx_1_based)) + self.offset  # mapping formula
+        local_idx = target_gid - seg.start_id + 1
+        room = (-(seg.old_offset + local_idx)) + self.offset
         self._tend("search_by_hierarchy", t0)
         return f"G{target_gid}", room
 
