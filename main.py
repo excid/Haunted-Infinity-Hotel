@@ -308,7 +308,7 @@ class HilbertHotelLazy:
         self._tend("delete_guest", t0)
         return True
 
-    def snapshot(self, limit: Optional[int] = None, page_size: int = 1000) -> None:
+    def snapshot(self, limit: Optional[int] = 100, page_size: int = 1000) -> None:
         """
         Print a room-sorted snapshot as a single *block*, but chunked to avoid
         terminal/UI truncation. Uses os.linesep instead of literal '\n'.
