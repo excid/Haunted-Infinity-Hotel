@@ -322,7 +322,6 @@ class HilbertHotelLazy:
                 for idx in range(1, seg.count + 1):
                     gid = seg.start_id + idx - 1
                     room = (-(seg.old_offset + idx)) + self.offset
-                    order_index = (gid - seg.original_start_id) + 1
                     rows.append((room, gid, add_id, seg.hierarchy_data))
         rows.sort(key=lambda r: r[0])
 
