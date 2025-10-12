@@ -262,7 +262,7 @@ class HilbertHotelLazy:
         print(f"✅ Deleted guest G{gid} in {t1 - t0:.6f} seconds")
         return True
 
-    def snapshot(self, limit: int = 20) -> None:
+    def snapshot(self, limit: int = 100) -> None:
         print("=== Snapshot (room-sorted; lazy segments) ===")
         rows = []
         for add_id, segments in self.channel_ranges.items():
@@ -291,10 +291,35 @@ class HilbertHotelLazy:
                 gid = seg.start_id + idx - 1
                 return f"G{gid}"
         return None
+    
+    def save_to_file(self, filename: str) -> None:
+        with open(filename, "w", encoding="utf-8") as f:
+            rows = []
+            for ch, segments in self.channel_ranges.items():
+                for seg in segments:
+                    for idx in range(1, seg.count + 1):
+                        gid = seg.start_id + idx - 1
+                        room = (-(seg.old_offset + idx)) + self.offset
+                        rows.append((room, ch, gid))
+            rows.sort(key=lambda r: r[0])
+            for room, ch, gid in rows:
+                f.write(f"{ch},G{gid},{room}\n")
+        print(f"💾 Data saved to file {filename}")
 
-    # เพิ่มฟังก์ชันนี้เข้าไปในคลาส HilbertHotelLazy ของคุณ
-# สามารถวางไว้ใกล้ๆ กับฟังก์ชัน search อื่นๆ ได้
+    def memory_used(self) -> int:
+        """Rough memory estimate (container objects only)."""
+        size = 0
+        size += self.channel_ranges.__sizeof__()
+        size += self._idx_keys.__sizeof__()
+        size += self._idx_segs.__sizeof__()
+        for v in self.channel_ranges.values():
+            size += v.__sizeof__()
+        return size
 
+    def show_last_timings(self) -> None:
+        for fn, t in self.last_timings.items():
+            print(f"{fn}: {t:.6f} seconds")
+    
     def get_guest_address(self, gid: int) -> Optional[Tuple[int, str]]:
         """
         ค้นหา add_id และที่อยู่ตามลำดับชั้น (1-based) จาก guest_id
@@ -335,21 +360,19 @@ class HilbertHotelLazy:
 if __name__ == "__main__":
     hotel = HilbertHotelLazy()
     while True:
-        print("\n=== Hilbert Hotel (Lazy O(1)) ===")
+        print("\n=== Hilbert Hotel ===")
         print("Enter Number for Available commands:")
-        # print("1.  add_channel <channel> <count>") # <<< ของเดิม
-        print("1.  add <guest/bus/plane/ship/port...>") # <<< แก้ไข
-        print("2.  find_guest <guest_id_number>")
-        print("3.  find_room <room_number>")
-        # print("4.  find_channel <channel> <index>") # <<< ของเดิม
-        print("4.  find_hier <add_id> <g_idx/b_idx/p_idx...>") # <<< แก้ไข
-        print("5.  snapshot")
-        print("6.  save <filename>")
-        print("7.  mem")
-        print("8.  timings")
-        print("9.  exit")
-        print("10. delete <guest_id | room_number>")
-        print("11. get_address <guest_id>\n")
+        print("1.  add <guest/bus/plane/ship/port...>")
+        print("2.  delete <guest_id | room_number>")
+        print("3.  find_guest <guest_id_number>")
+        print("4.  find_room <room_number>")
+        print("5.  find_hier <add_id> <g_idx/b_idx/p_idx...>")
+        print("6.  get_address <guest_id>")
+        print("7.  snapshot")
+        print("8.  save <filename>")
+        print("9.  mem")
+        print("10.  timings")
+        print("11.  exit")
 
         try:
             cmd = input("> ").strip().split()
@@ -357,31 +380,29 @@ if __name__ == "__main__":
         if not cmd: continue
         
         command = cmd[0]
-        if command == "9": break
+        if command == "11": break
         elif command == "1" and len(cmd) == 2:
             hotel.add(cmd[1]) # e.g., "1 10/10/10/10/10"
         elif command == "2" and len(cmd) == 2:
+            hotel.delete_guest(cmd[1])
+        elif command == "3" and len(cmd) == 2:
              try:
                 gid = int(cmd[1])
                 room = hotel.search_by_guest(gid)
                 print(f"G{gid} -> Room {room}" if room is not None else "Guest not found")
              except ValueError: print("❌ Guest ID must be an integer.")
-        elif command == "3" and len(cmd) == 2:
+        elif command == "4" and len(cmd) == 2:
             try:
                 gid = hotel.search_by_room(int(cmd[1]))
                 print(f"Room {cmd[1]} -> {gid}" if gid else "No guest in this room")
             except ValueError: print("❌ Room number must be an integer.")
-        elif command == "4" and len(cmd) == 3:
+        elif command == "5" and len(cmd) == 3:
             try:
                 add_id, address_str = int(cmd[1]), cmd[2]
                 result = hotel.search_by_hierarchy(add_id, address_str)
                 print(f"Hierarchy search -> {result}" if result else "Not found")
             except ValueError: print("❌ add_id must be an integer.")
-        elif command == "5": hotel.snapshot()
-        # ... (ส่วนที่เหลือของ main loop เหมือนเดิม) ...
-        elif command == "10" and len(cmd) == 2:
-            hotel.delete_guest(cmd[1])
-        elif command == "11" and len(cmd) == 2:
+        elif command == "6" and len(cmd) == 2:
             try:
                 gid = int(cmd[1])
                 result = hotel.get_guest_address(gid)
@@ -392,6 +413,14 @@ if __name__ == "__main__":
                     print(f"❌ Guest G{gid} not found.")
             except ValueError:
                 print("❌ Guest ID must be an integer.")
+        elif cmd[0] == "7":
+            hotel.snapshot()
+        elif cmd[0] == "8" and len(cmd) == 2:
+            hotel.save_to_file(cmd[1])
+        elif cmd[0] == "9":
+            print("Memory used:", hotel.memory_used())
+        elif cmd[0] == "10":
+            hotel.show_last_timings()
         else:
             print("Invalid command or wrong number of arguments.")
 
