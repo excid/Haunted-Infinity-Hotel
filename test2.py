@@ -139,7 +139,53 @@ class HilbertHotelLazy:
         print(f"✅ Added {count} guests from hierarchy '{hierarchy_str}' (Add ID: {current_add_id}) in {t1 - t0:.6f}s")
         return True
 
-    # Place this inside the HilbertHotelLazy class, replacing the old version
+    # วางฟังก์ชันนี้ในคลาส HilbertHotelLazy ทับของเดิม
+    # วางฟังก์ชันนี้ในคลาส HilbertHotelLazy ทับของเดิม
+    def add_manual(self, room_number: int) -> bool:
+        """
+        เพิ่มแขกใหม่ 1 คนเข้าไปในห้องที่ระบุ **เฉพาะในกรณีที่ห้องนั้นว่างเท่านั้น**
+        """
+        t0 = time.perf_counter()
+
+        # --- ขั้นตอนที่ 1: ตรวจสอบว่าห้องว่างหรือไม่ (ส่วนที่เพิ่มเข้ามา) ---
+        if self.search_by_room(room_number) is not None:
+            print(f"❌ Operation failed. Room {room_number} is already occupied.")
+            return False
+
+        # --- ขั้นตอนที่ 2: เลื่อนแขกที่อยู่ห้องหมายเลขสูงกว่าออกไป ---
+        # ไม่ต้องมีการ "แบ่ง" Segment อีกต่อไป เพราะเรารู้ว่าห้องเป้าหมายว่าง
+        # ตรรกะส่วนนี้จึงเรียบง่ายลงมาก
+        for seg in list(self._idx_segs):
+            rmin, _ = self._room_interval(seg)
+            # เลื่อนเฉพาะ Segment ที่เริ่มต้นหลังห้องเป้าหมายเท่านั้น
+            if rmin > room_number:
+                seg.old_offset -= 1
+
+        # --- ขั้นตอนที่ 3: สร้างและเพิ่มแขกใหม่เข้าไปในที่ว่าง ---
+        # ส่วนนี้เหมือนเดิม
+        start_id = self.next_id
+        self.next_id += 1
+        current_add_id = self.next_add_id
+        self.next_add_id += 1
+
+        new_old_offset = self.offset - room_number - 1
+
+        new_seg = _Segment(
+            start_id=start_id,
+            count=1,
+            old_offset=new_old_offset,
+            hierarchy_data=[1],
+            add_id=current_add_id,
+            original_start_id=start_id
+        )
+
+        self.channel_ranges[current_add_id] = [new_seg]
+        self._index_insert(new_seg)
+
+        t1 = time.perf_counter()
+        self.last_timings["add_manual"] = t1 - t0
+        print(f"✅ Manually added guest G{start_id} to empty Room {room_number} in {t1 - t0:.6f}s")
+        return True
 
     def search_by_hierarchy(self, add_id: int, address_str: str) -> Optional[Tuple[str, int]]:
         """
@@ -363,16 +409,17 @@ if __name__ == "__main__":
         print("\n=== Hilbert Hotel ===")
         print("Enter Number for Available commands:")
         print("1.  add <guest/bus/plane/ship/port...>")
-        print("2.  delete <guest_id | room_number>")
-        print("3.  find_guest <guest_id_number>")
-        print("4.  find_room <room_number>")
-        print("5.  find_hier <add_id> <g_idx/b_idx/p_idx...>")
-        print("6.  get_address <guest_id>")
-        print("7.  snapshot")
-        print("8.  save <filename>")
-        print("9.  mem")
-        print("10.  timings")
-        print("11.  exit")
+        print("2.  add_manual <room_number>")
+        print("3.  delete <guest_id | room_number>")
+        print("4.  find_guest <guest_id_number>")
+        print("5.  find_room <room_number>")
+        print("6.  find_hier <add_id> <g_idx/b_idx/p_idx...>")
+        print("7.  get_address <guest_id>")
+        print("8.  snapshot")
+        print("9.  save <filename>")
+        print("10.  mem")
+        print("11.  timings")
+        print("12.  exit")
 
         try:
             cmd = input("> ").strip().split()
@@ -380,29 +427,35 @@ if __name__ == "__main__":
         if not cmd: continue
         
         command = cmd[0]
-        if command == "11": break
+        if command == "12": break
         elif command == "1" and len(cmd) == 2:
             hotel.add(cmd[1]) # e.g., "1 10/10/10/10/10"
         elif command == "2" and len(cmd) == 2:
-            hotel.delete_guest(cmd[1])
+            try:
+                room_num = int(cmd[1])
+                hotel.add_manual(room_num)
+            except ValueError:
+                print("❌ Room number must be an integer.")
         elif command == "3" and len(cmd) == 2:
+            hotel.delete_guest(cmd[1])
+        elif command == "4" and len(cmd) == 2:
              try:
                 gid = int(cmd[1])
                 room = hotel.search_by_guest(gid)
                 print(f"G{gid} -> Room {room}" if room is not None else "Guest not found")
              except ValueError: print("❌ Guest ID must be an integer.")
-        elif command == "4" and len(cmd) == 2:
+        elif command == "5" and len(cmd) == 2:
             try:
                 gid = hotel.search_by_room(int(cmd[1]))
                 print(f"Room {cmd[1]} -> {gid}" if gid else "No guest in this room")
             except ValueError: print("❌ Room number must be an integer.")
-        elif command == "5" and len(cmd) == 3:
+        elif command == "6" and len(cmd) == 3:
             try:
                 add_id, address_str = int(cmd[1]), cmd[2]
                 result = hotel.search_by_hierarchy(add_id, address_str)
                 print(f"Hierarchy search -> {result}" if result else "Not found")
             except ValueError: print("❌ add_id must be an integer.")
-        elif command == "6" and len(cmd) == 2:
+        elif command == "7" and len(cmd) == 2:
             try:
                 gid = int(cmd[1])
                 result = hotel.get_guest_address(gid)
@@ -413,13 +466,13 @@ if __name__ == "__main__":
                     print(f"❌ Guest G{gid} not found.")
             except ValueError:
                 print("❌ Guest ID must be an integer.")
-        elif cmd[0] == "7":
+        elif cmd[0] == "8":
             hotel.snapshot()
-        elif cmd[0] == "8" and len(cmd) == 2:
+        elif cmd[0] == "9" and len(cmd) == 2:
             hotel.save_to_file(cmd[1])
-        elif cmd[0] == "9":
-            print("Memory used:", hotel.memory_used())
         elif cmd[0] == "10":
+            print("Memory used:", hotel.memory_used())
+        elif cmd[0] == "11":
             hotel.show_last_timings()
         else:
             print("Invalid command or wrong number of arguments.")
