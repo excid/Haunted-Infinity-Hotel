@@ -452,7 +452,7 @@ if __name__ == "__main__":
     hotel = HilbertHotelLazy()
     while True:
         print("\n=== Hilbert Hotel ===")
-        print("Enter Number for Available commands:")
+        print("Enter Number for Available commands: (To add, example: 1 10/10/10/10/1)")
         print("1.  add <guest/bus/plane/ship/port...>")
         print("2.  add_manual <room_number>")
         print("3.  delete <guest_id | room_number>")
