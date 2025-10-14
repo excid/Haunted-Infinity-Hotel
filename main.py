@@ -104,29 +104,20 @@ class HilbertHotelLazy:
     def add(self, hierarchy_str: str) -> bool:
         t0 = self._tstart()  # start timing
         try:
-            # 1. แยกสตริงด้วย '/' ออกมาเป็นลิสต์ก่อน
-            parts = hierarchy_str.split('/')
-
-            # 2. ✅ ตรวจสอบว่าลิสต์มีสมาชิก 5 ตัวหรือไม่
-            if len(parts) != 5:
-                # ถ้าไม่ครบ 5 ให้โยน Error ออกไปเพื่อให้บล็อก except จัดการ
-                raise ValueError("ต้องระบุตัวเลข 5 ชุดพอดี คั่นด้วย '/'")
-
-            # 3. ถ้าผ่านการตรวจสอบ ค่อยแปลงเป็นตัวเลข (เหมือนเดิม)
-            hierarchy_data = [int(x) for x in parts]
+            hierarchy_data = [int(x) for x in hierarchy_str.split('/')]
             
-            # ส่วนที่เหลือของโค้ด...
+            if not hierarchy_data: 
+                raise ValueError
+
             count = prod(hierarchy_data)
             if count == 0:
                 print("⚠️ Cannot add 0 guests.")
                 self._tend("add", t0)
                 return False
-            
-            # ... (ส่วนที่เรียกฟังก์ชันเพิ่มแขกต่อไป) ...
 
-        except ValueError as e:
+        except ValueError:
             # บล็อกนี้จะจับ Error ได้ทั้งกรณีแปลงเป็น int ไม่ได้ และกรณีที่ไม่ครบ 5 ตัว
-            print("❌ Invalid hierarchy format. Example: '10/10/10/10/10'")
+            print("❌ Invalid hierarchy format. Example: '10/10/10/10/...'")
             self._tend("add", t0)
             return False
 
@@ -375,73 +366,60 @@ class HilbertHotelLazy:
 
     def save_to_file(self, filename: str) -> None:
         """
-        O(n) writer: one line per guest, streaming to file.
-        Format per line:
-        Channel <add_id> | <Level1 n> / <Level2 n> / ... | Room <room> | Guest G<gid>
-
-        You can override level labels by setting:
-        self.level_names = ["Bus","Boat","Plane","Ship","Port", ...]
-        If fewer names than levels, the remaining are auto-named L<k>.
+        O(N log N) writer: Collects all guest data, sorts by room, then writes to file.
         """
         t0 = self._tstart()
-        offset = self.offset
-        names_default = ["Bus", "Boat", "Plane", "Ship", "Port", "Deck", "Bay", "Row", "Seat"]
 
+        # --- ฟังก์ชัน Helper ภายใน (เหมือนเดิม) ---
         def to_digits0(temp: int, caps: List[int]) -> List[int]:
-            # Mixed-radix decode (least-significant level first), 0-based digits
-            if len(caps) == 1:
-                return [temp]
+            if len(caps) == 1: return [temp]
             digs = []
             for cap in caps[:-1]:
                 digs.append(temp % cap)
                 temp //= cap
-            digs.append(temp)  # last level
+            digs.append(temp)
             return digs
 
-        def incr_inplace(digs: List[int], caps: List[int]) -> None:
-            # Add 1 in mixed-radix, least-significant first
-            L = len(digs)
-            for i in range(L):
-                digs[i] += 1
-                if digs[i] < caps[i]:
-                    break
-                digs[i] = 0
-                # carry continues; if it runs past the last level, we wrap (ok for bounded batches)
+        # <<< ส่วนที่แก้ไข: เราจะรวบรวมข้อมูลทั้งหมดใส่ใน List นี้ก่อน >>>
+        all_guest_data = []
 
+        # --- ขั้นตอนที่ 1: รวบรวมข้อมูลทั้งหมด (ยังไม่เขียน) ---
+        for add_id, segments in self.channel_ranges.items():
+            for seg in segments:
+                caps = seg.hierarchy_data
+                base0 = seg.start_id - seg.original_start_id
+                digs0 = to_digits0(base0, caps)
+                gid = seg.start_id
+                old_off = seg.old_offset
+
+                for idx in range(1, seg.count + 1):
+                    # คำนวณข้อมูลของแขกแต่ละคน
+                    parts = [str(d + 1) for d in digs0]
+                    hier_str = "/".join(parts)
+                    room = self.offset - (old_off + idx)
+                    
+                    # เพิ่มข้อมูล (room, add_id, hier_str, gid) ลงใน List กลาง
+                    all_guest_data.append((room, add_id, hier_str, gid))
+
+                    # เตรียมข้อมูลสำหรับแขกคนถัดไป
+                    # (ใช้การ copy list เพื่อไม่ให้กระทบกับการคำนวณของแขกคนอื่น)
+                    next_digs = list(digs0)
+                    L = len(next_digs)
+                    for i in range(L):
+                        next_digs[i] += 1
+                        if next_digs[i] < caps[i]: break
+                        next_digs[i] = 0
+                    digs0 = next_digs
+                    gid += 1
+        
+        # --- ขั้นตอนที่ 2: เรียงลำดับข้อมูลทั้งหมดตามหมายเลขห้อง ---
+        all_guest_data.sort(key=lambda x: x[0])
+
+        # --- ขั้นตอนที่ 3: เขียนข้อมูลที่เรียงแล้วลงไฟล์ ---
         with open(filename, "w", encoding="utf-8") as f:
-            write = f.write
-            # Optional header
-            write("Channel | Hierarchy | Room | Guest\n")
-
-            for add_id, segments in self.channel_ranges.items():
-                for seg in segments:
-                    caps = seg.hierarchy_data
-                    L = len(caps)
-
-                    # choose level labels
-                    level_names = getattr(self, "level_names", None) or names_default
-                    if len(level_names) < L:
-                        level_names = list(level_names) + [f"L{k}" for k in range(len(level_names) + 1, L + 1)]
-                    else:
-                        level_names = level_names[:L]
-
-                    # starting 0-based address for gid == seg.start_id
-                    base0 = seg.start_id - seg.original_start_id
-                    digs0 = to_digits0(base0, caps)
-
-                    gid = seg.start_id
-                    old_off = seg.old_offset
-
-                    for idx in range(1, seg.count + 1):
-                        # 1-based positions for display
-                        parts = [f"{level_names[i]} {digs0[i] + 1}" for i in range(L)]
-                        hier_str = " / ".join(parts)
-                        room = offset - (old_off + idx)
-                        write(f"Channel {add_id} | {hier_str} | Room {room} | Guest G{gid}\n")
-
-                        # next guest
-                        incr_inplace(digs0, caps)
-                        gid += 1
+            f.write("Channel | Hierarchy | Room | Guest\n")
+            for room, add_id, hier_str, gid in all_guest_data:
+                f.write(f"Channel {add_id} | {hier_str} | Room {room} | Guest G{gid}\n")
 
         print(f"💾 Data saved to file {filename}")
         self._tend("save_to_file", t0)
