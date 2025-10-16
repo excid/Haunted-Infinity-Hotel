@@ -50,6 +50,18 @@ class HilbertHotel:
             print("\n")
             
     @timing_decorator
+    def displayOccupiedRoom(self, map_size : tuple = (5,5)):
+        room_id = 0
+        for i in range(map_size[0]):
+            availableRoom = []
+            for j in range(map_size[1]):
+                if not self.is_empty(room_id):
+                    availableRoom.append(str(room_id))
+                room_id += 1
+            
+            print(", ".join(availableRoom))
+            
+    @timing_decorator
     def delete_by_room(self, room: int):
         if self.is_empty(room):
             print(f"❌ Room {room} is already Empty.")
@@ -150,14 +162,15 @@ while True:
         print("  4. Search Guest by room (Room Number)")
         print("  5. Search Room by guest (chanel, guest)")
         print("  6. display sample")
-        print("  7. show memory use")
-        print("  8. save to file ")
-        print("  9. exit")
+        print("  7. display exist")
+        print("  8. show memory use")
+        print("  9. save to file ")
+        print("  10. exit")
 
 
         
         cmd = input("Enter command : ").strip().lower()
-        if cmd == "9":
+        if cmd == "10":
             break
         elif cmd == "1":
             exisiting_chanel = input("Do you want to add guest in existing chanel or custom channel adding? ? (y/n) : ")
@@ -272,16 +285,31 @@ while True:
             else:
                 print("Invalid dimension input. Displaying default 5x5.")
                 hotel.display()
+                
+        elif cmd == "7":
+            print(hotel.existing_chanel)
+            dimension = input("Enter display dimension (rows cols) : ").strip().split()
+            if len(dimension) == 2:
+                try:
+                    rows = int(dimension[0])
+                    cols = int(dimension[1])
+                    hotel.displayOccupiedRoom((rows, cols))
+                except:
+                    print("Invalid dimension input. Displaying default 5x5.")
+                    hotel.displayOccupiedRoom()
+            else:
+                print("Invalid dimension input. Displaying default 5x5.")
+                hotel.displayOccupiedRoom()
 
 
-        elif cmd == "7": #Show memory use
+        elif cmd == "8": #Show memory use
             start_time = time.perf_counter()
             hotel._memory_use()
             last_operation_time = time.perf_counter() - start_time
             print(f"Operation complete with {last_operation_time} second\n")
 
 
-        elif cmd == "8": # Save state as a report (now fully automatic)
+        elif cmd == "9": # Save state as a report (now fully automatic)
             root = tkinter.Tk()
             root.withdraw()  # Hide the main tkinter window
             root.attributes('-topmost', True)
