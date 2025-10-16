@@ -102,8 +102,6 @@ class HilbertHotel:
 
 
     def save_report_to_file(self, filepath: str):
-        # ... (Docstring) ...
-        # 1. คำนวณห้องสูงสุดจาก Channels
         finite_channels = {ch: num for ch, num in self.existing_chanel.items() if num > 0}
         highest_from_channels = 0
         if finite_channels:
@@ -125,10 +123,18 @@ class HilbertHotel:
                 f.write(f"EXCEPTIONAL_EMPTY_ROOMS: {self.exceptional_room}\n")
                 f.write(f"FORCED_OCCUPIED_ROOMS: {self.force_occupied}\n") # <-- บันทึกข้อมูลใหม่
                 f.write("---\n")
-                # ... (ส่วนที่เหลือเหมือนเดิม) ...
+
+                for room_id in range(max_room_to_scan + 1):
+                    if not self.is_empty(room_id):
+                        ch, guest = self.decode(room_id)
+                        f.write(f"R : {room_id} G: {(ch + 1, guest + 1)}\n")
+                    else:
+                        f.write(f"R : {room_id} G: None\n")
+            
+            print(f"✅ Report automatically generated for rooms 0-{max_room_to_scan} and saved to '{filepath}'")
+
         except Exception as e:
             print(f"❌ Error saving report: {e}")
-
     
 hotel = HilbertHotel()
 last_operation_time = 0
