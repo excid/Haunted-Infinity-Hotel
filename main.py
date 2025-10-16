@@ -22,7 +22,7 @@ class HilbertHotel:
     def __init__(self):
         self.existing_chanel = {}
         self.exceptional_room = []
-        self.chanel_input_mode = 0 #0 for finite chanel, 1 for infinite chanel
+        self.chanel_input_mode = 0 #0 for finite channel, 1 for infinite channel
 
     def encode(self, channel: int, guest: int) -> int | None:
         if channel == -1 or guest == -1:
@@ -148,7 +148,7 @@ while True:
         print("  2. Manual Add (Room ID):")
         print("  3. Manual Delete (Room ID):")
         print("  4. Search Guest by room (Room Number)")
-        print("  5. Search Room by guest (chanel, guest)")
+        print("  5. Search Room by guest (channel, guest)")
         print("  6. display sample")
         print("  7. show memory use")
         print("  8. save to file ")
@@ -160,46 +160,46 @@ while True:
         if cmd == "9":
             break
         elif cmd == "1":
-            exisiting_chanel = input("Do you want to add guest in existing chanel or custom channel adding? ? (y/n) : ")
+            exisiting_chanel = input("Do you want to add guest in existing channel or custom channel adding? ? (y/n) : ")
             if exisiting_chanel.lower() == 'y':
-                chanel = int(input("Enter chanel you wish to add : ")) - 1
+                channel = int(input("Enter channel you wish to add : ")) - 1
                 start_time = time.perf_counter()
-                if chanel not in hotel.existing_chanel:
-                    print(f"chanel {chanel + 1} does not exist. It will be created.")
-                    hotel.existing_chanel[chanel] = 0
-                if hotel.existing_chanel[chanel] == -1:
-                    print(f"chanel {chanel} has infinite guest. You can not add more guest.")
+                if channel not in hotel.existing_chanel:
+                    print(f"channel {channel + 1} does not exist. It will be created.")
+                    hotel.existing_chanel[channel] = 0
+                if hotel.existing_chanel[channel] == -1:
+                    print(f"channel {channel} has infinite guest. You can not add more guest.")
                     continue
                 start_time = time.perf_counter()
                 guest = int(input("Enter guest number you wish to add : "))
                 if guest == -1:
-                    print(f"chanel {chanel} will have infinite guest now.")
-                    hotel.existing_chanel[chanel] = -1
+                    print(f"channel {channel} will have infinite guest now.")
+                    hotel.existing_chanel[channel] = -1
                     continue
-                hotel.existing_chanel[chanel] += guest
+                hotel.existing_chanel[channel] += guest
                 last_operation_time = time.perf_counter() - start_time
                 print(f"Operation complete with {last_operation_time} second\n")
                 continue
                 
-            chanel = len(hotel.existing_chanel) - 1
+            channel = len(hotel.existing_chanel) - 1
             ans = input("Are there infinite channel ? (y/n) : ").strip().lower()
             if ans == 'y':
                 hotel.chanel_input_mode = 1
             while True:
-                chanel += 1
-                if chanel in hotel.existing_chanel.keys():
-                    inp = int(input(f"Channel {chanel} have pre-existence with {'inf' if hotel.existing_chanel[chanel] == -1 else hotel.existing_chanel[chanel]} Guest\nPerforming this action will add guest to that channel | (-1 for infinity) (-2 to exit) :"))
-                    if hotel.existing_chanel[chanel] == -1:
+                channel += 1
+                if channel in hotel.existing_chanel.keys():
+                    inp = int(input(f"Channel {channel} have pre-existence with {'inf' if hotel.existing_chanel[channel] == -1 else hotel.existing_chanel[channel]} Guest\nPerforming this action will add guest to that channel | (-1 for infinity) (-2 to exit) :"))
+                    if hotel.existing_chanel[channel] == -1:
                         print("Channel Already have inf guest operation does not have valuable change skipping operation")
                         continue
                     else:
-                        hotel.existing_chanel[chanel] += inp
+                        hotel.existing_chanel[channel] += inp
                 else:
-                    inp = int(input(f"Number of guest in channel {chanel + 1} | (-1 for infinity) (-2 to exit): ")) 
+                    inp = int(input(f"Number of guest in channel {channel + 1} | (-1 for infinity) (-2 to exit): ")) 
                 if inp == -2:
                     break
                 start_time = time.perf_counter()
-                hotel.existing_chanel[chanel] = inp
+                hotel.existing_chanel[channel] = inp
                 last_operation_time = time.perf_counter() - start_time
                 print(f"Operation complete with {last_operation_time} second\n")
                 
@@ -243,7 +243,7 @@ while True:
             
 
         elif cmd == "5": #find room by guest
-            ch, g = map(int, input("Enter (chanel, seat) : ").strip().split())
+            ch, g = map(int, input("Enter (channel, seat) : ").strip().split())
             start_time = time.perf_counter()
             if hotel.is_empty(hotel.encode(ch, g)):
                 print(f"Invalid Guest ID")
