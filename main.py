@@ -181,7 +181,10 @@ while True:
                 print(f"Operation complete with {last_operation_time} second\n")
                 continue
                 
-            chanel = len(hotel.existing_chanel) - 1
+            if hotel.existing_chanel:
+                chanel = max(hotel.existing_chanel.keys())
+            else:
+                chanel = -1
             ans = input("Are there infinite channel ? (y/n) : ").strip().lower()
             if ans == 'y':
                 hotel.chanel_input_mode = 1
