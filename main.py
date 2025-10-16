@@ -4,7 +4,7 @@ import os
 import psutil
 import functools
 from tkinter import filedialog
-
+import tkinter
 
 def timing_decorator(func):
     @functools.wraps(func)
@@ -18,11 +18,12 @@ def timing_decorator(func):
     return wrapper
 
 class HilbertHotel:
-    ROOM_CAP = 50000
+    ROOM_CAP = 999999999999
     def __init__(self):
         self.existing_chanel = {}
-        self.exceptional_room = []
-        self.chanel_input_mode = 0 #0 for finite channel, 1 for infinite channel
+        self.exceptional_room = set()
+        self.force_occupied = set()
+        self.chanel_input_mode = 0 #0 for finite chanel, 1 for infinite chanel
 
     def encode(self, channel: int, guest: int) -> int | None:
         if channel == -1 or guest == -1:
@@ -54,12 +55,28 @@ class HilbertHotel:
             print(f"❌ Room {room} is already Empty.")
             return
         
-        self.exceptional_room.append(room)
+        try:
+            if not (self.existing_chanel[hotel.decode(room)[0]] == -1 or self.existing_chanel[hotel.decode(room)[0]] == 0):
+                self.existing_chanel[hotel.decode(room)[0]] -= 1
+        except:
+            pass
+            
+        try:
+            self.exceptional_room.add(room)
+        except:
+            pass
+        try:
+            self.force_occupied.remove(room)
+        except:
+            pass
             
     def is_empty(self, room):
         incoming_path = self.decode(room)
         if room in self.exceptional_room:
             return True
+        
+        if room in self.force_occupied:
+            return False
         
         if self.chanel_input_mode:
             if len(self.existing_chanel) == 0:
@@ -101,20 +118,13 @@ class HilbertHotel:
 
         calculated_highest_room = 0
         if finite_channels:
-            # 2. For each finite channel, find the room of its last guest.
-            # The last guest in a channel with `num_guests` is at index `num_guests - 1`.
             highest_room_per_channel = [self.encode(ch, num_guests - 1) for ch, num_guests in finite_channels.items()]
-            # 3. The highest room overall is the maximum of these.
             calculated_highest_room = max(highest_room_per_channel)
 
-        # 4. Use the calculated value or the cap, whichever is smaller.
         max_room_to_scan = min(calculated_highest_room, self.ROOM_CAP)
 
-        # --- The rest of the function remains the same ---
         try:
             with open(filepath, 'w') as f:
-                # ... (the entire file writing logic is unchanged) ...
-                # --- Write Header ---
                 f.write("# Hilbert Hotel Room Report\n")
                 f.write("# This section contains the core state data.\n")
                 f.write(f"INFINITE_CHANNELS: {bool(self.chanel_input_mode)}\n")
@@ -123,7 +133,6 @@ class HilbertHotel:
                 f.write(f"EXCEPTIONAL_EMPTY_ROOMS: {self.exceptional_room}\n")
                 f.write("---\n")
 
-                # --- Write Body (Room List) ---
                 for room_id in range(max_room_to_scan + 1):
                     if not self.is_empty(room_id):
                         ch, guest = self.decode(room_id)
@@ -148,7 +157,7 @@ while True:
         print("  2. Manual Add (Room ID):")
         print("  3. Manual Delete (Room ID):")
         print("  4. Search Guest by room (Room Number)")
-        print("  5. Search Room by guest (channel, guest)")
+        print("  5. Search Room by guest (chanel, guest)")
         print("  6. display sample")
         print("  7. show memory use")
         print("  8. save to file ")
@@ -160,46 +169,46 @@ while True:
         if cmd == "9":
             break
         elif cmd == "1":
-            exisiting_chanel = input("Do you want to add guest in existing channel or custom channel adding? ? (y/n) : ")
+            exisiting_chanel = input("Do you want to add guest in existing chanel or custom channel adding? ? (y/n) : ")
             if exisiting_chanel.lower() == 'y':
-                channel = int(input("Enter channel you wish to add : ")) - 1
+                chanel = int(input("Enter chanel you wish to add : ")) - 1
                 start_time = time.perf_counter()
-                if channel not in hotel.existing_chanel:
-                    print(f"channel {channel + 1} does not exist. It will be created.")
-                    hotel.existing_chanel[channel] = 0
-                if hotel.existing_chanel[channel] == -1:
-                    print(f"channel {channel} has infinite guest. You can not add more guest.")
+                if chanel not in hotel.existing_chanel:
+                    print(f"chanel {chanel + 1} does not exist. It will be created.")
+                    hotel.existing_chanel[chanel] = 0
+                if hotel.existing_chanel[chanel] == -1:
+                    print(f"chanel {chanel} has infinite guest. You can not add more guest.")
                     continue
                 start_time = time.perf_counter()
                 guest = int(input("Enter guest number you wish to add : "))
                 if guest == -1:
-                    print(f"channel {channel} will have infinite guest now.")
-                    hotel.existing_chanel[channel] = -1
+                    print(f"chanel {chanel} will have infinite guest now.")
+                    hotel.existing_chanel[chanel] = -1
                     continue
-                hotel.existing_chanel[channel] += guest
+                hotel.existing_chanel[chanel] += guest
                 last_operation_time = time.perf_counter() - start_time
                 print(f"Operation complete with {last_operation_time} second\n")
                 continue
                 
-            channel = len(hotel.existing_chanel) - 1
+            chanel = len(hotel.existing_chanel) - 1
             ans = input("Are there infinite channel ? (y/n) : ").strip().lower()
             if ans == 'y':
                 hotel.chanel_input_mode = 1
             while True:
-                channel += 1
-                if channel in hotel.existing_chanel.keys():
-                    inp = int(input(f"Channel {channel} have pre-existence with {'inf' if hotel.existing_chanel[channel] == -1 else hotel.existing_chanel[channel]} Guest\nPerforming this action will add guest to that channel | (-1 for infinity) (-2 to exit) :"))
-                    if hotel.existing_chanel[channel] == -1:
+                chanel += 1
+                if chanel in hotel.existing_chanel.keys():
+                    inp = int(input(f"Channel {chanel} have pre-existence with {'inf' if hotel.existing_chanel[chanel] == -1 else hotel.existing_chanel[chanel]} Guest\nPerforming this action will add guest to that channel | (-1 for infinity) (-2 to exit) :"))
+                    if hotel.existing_chanel[chanel] == -1:
                         print("Channel Already have inf guest operation does not have valuable change skipping operation")
                         continue
                     else:
-                        hotel.existing_chanel[channel] += inp
+                        hotel.existing_chanel[chanel] += inp
                 else:
-                    inp = int(input(f"Number of guest in channel {channel + 1} | (-1 for infinity) (-2 to exit): ")) 
+                    inp = int(input(f"Number of guest in channel {chanel + 1} | (-1 for infinity) (-2 to exit): ")) 
                 if inp == -2:
                     break
                 start_time = time.perf_counter()
-                hotel.existing_chanel[channel] = inp
+                hotel.existing_chanel[chanel] = inp
                 last_operation_time = time.perf_counter() - start_time
                 print(f"Operation complete with {last_operation_time} second\n")
                 
@@ -210,11 +219,19 @@ while True:
             if hotel.is_empty(room):
                 print("Occupied Guest into room :", room)
                 hotel.exceptional_room.remove(room) if room in hotel.exceptional_room else None
-                assign_guest_id = hotel.decode(room)
-                if assign_guest_id[0] in hotel.existing_chanel:
-                    hotel.existing_chanel[assign_guest_id[0]] += 1
-                else:
-                    hotel.existing_chanel[assign_guest_id[0]] = 1
+                ch, s = hotel.decode(room)
+                hotel.force_occupied.add(room)
+                try :
+                    hotel.existing_chanel[ch] += 1
+                except:
+                    hotel.existing_chanel[ch] = 1
+                print(ch, hotel.existing_chanel[ch])
+                if s != 0:
+                    assign_room = hotel.encode(ch, hotel.existing_chanel[ch] - 1)
+                    if not assign_room in hotel.force_occupied:
+                        hotel.exceptional_room.add(assign_room)
+
+                print(hotel.exceptional_room)
                 last_operation_time = time.perf_counter() - start_time
                 print(f"Operation complete with {last_operation_time} second")
             else:
@@ -237,15 +254,15 @@ while True:
                 last_operation_time = time.perf_counter() - start_time
                 print(f"Operation complete with {last_operation_time} second")
                 continue
-            print("Occupied by guest from (channel, seat):", hotel.decode(z))
+            print("Occupied by guest from (channel, seat):", (hotel.decode(z)[0]+1, hotel.decode(z)[1]+1))
             last_operation_time = time.perf_counter() - start_time
             print(f"Operation complete with {last_operation_time} second")
             
 
         elif cmd == "5": #find room by guest
-            ch, g = map(int, input("Enter (channel, seat) : ").strip().split())
+            ch, g = map(int, input("Enter (chanel, seat) : ").strip().split())
             start_time = time.perf_counter()
-            if hotel.is_empty(hotel.encode(ch, g)):
+            if hotel.is_empty(hotel.encode(ch-1, g-1)):
                 print(f"Invalid Guest ID")
                 last_operation_time = time.perf_counter() - start_time
                 print(f"Operation complete with {last_operation_time} second")
@@ -279,6 +296,9 @@ while True:
 
 
         elif cmd == "8": # Save state as a report (now fully automatic)
+            root = tkinter.Tk()
+            root.withdraw()  # Hide the main tkinter window
+            root.attributes('-topmost', True)
             filepath = filedialog.asksaveasfilename(
                 defaultextension=".txt",
                 filetypes=[("Text Files", "*.txt"), ("All Files", ".*")]
