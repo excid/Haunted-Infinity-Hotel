@@ -54,21 +54,20 @@ class HilbertHotel:
         if self.is_empty(room):
             print(f"❌ Room {room} is already Empty.")
             return
-        
-        try:
-            if not (self.existing_chanel[hotel.decode(room)[0]] == -1 or self.existing_chanel[hotel.decode(room)[0]] == 0):
-                self.existing_chanel[hotel.decode(room)[0]] -= 1
-        except:
-            pass
             
         try:
             self.exceptional_room.add(room)
         except:
             pass
+        
         try:
             self.force_occupied.remove(room)
         except:
             pass
+        
+        print(room)
+        
+        print(self.exceptional_room)
             
     def is_empty(self, room):
         incoming_path = self.decode(room)
@@ -219,19 +218,11 @@ while True:
             if hotel.is_empty(room):
                 print("Occupied Guest into room :", room)
                 hotel.exceptional_room.remove(room) if room in hotel.exceptional_room else None
-                ch, s = hotel.decode(room)
+                
                 hotel.force_occupied.add(room)
-                try :
-                    hotel.existing_chanel[ch] += 1
-                except:
-                    hotel.existing_chanel[ch] = 1
-                print(ch, hotel.existing_chanel[ch])
-                if s != 0:
-                    assign_room = hotel.encode(ch, hotel.existing_chanel[ch] - 1)
-                    if not assign_room in hotel.force_occupied:
-                        hotel.exceptional_room.add(assign_room)
+                
+                hotel.exceptional_room.discard(room)
 
-                print(hotel.exceptional_room)
                 last_operation_time = time.perf_counter() - start_time
                 print(f"Operation complete with {last_operation_time} second")
             else:
