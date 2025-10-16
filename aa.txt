@@ -1,0 +1,51 @@
+# Hilbert Hotel Room Report
+# This section contains the core state data.
+INFINITE_CHANNELS: False
+INFINITE_GUESTS_IN_CHANNEL: []
+EXCEPTIONAL_EMPTY_ROOMS: {44}
+---
+R : 0 G: (1, 1)
+R : 1 G: None
+R : 2 G: (1, 2)
+R : 3 G: None
+R : 4 G: None
+R : 5 G: (1, 3)
+R : 6 G: None
+R : 7 G: None
+R : 8 G: None
+R : 9 G: (1, 4)
+R : 10 G: None
+R : 11 G: None
+R : 12 G: None
+R : 13 G: None
+R : 14 G: (1, 5)
+R : 15 G: None
+R : 16 G: None
+R : 17 G: None
+R : 18 G: None
+R : 19 G: None
+R : 20 G: (1, 6)
+R : 21 G: None
+R : 22 G: None
+R : 23 G: None
+R : 24 G: None
+R : 25 G: None
+R : 26 G: None
+R : 27 G: (1, 7)
+R : 28 G: None
+R : 29 G: None
+R : 30 G: None
+R : 31 G: None
+R : 32 G: None
+R : 33 G: None
+R : 34 G: None
+R : 35 G: (1, 8)
+R : 36 G: None
+R : 37 G: None
+R : 38 G: None
+R : 39 G: None
+R : 40 G: None
+R : 41 G: None
+R : 42 G: None
+R : 43 G: None
+R : 44 G: None

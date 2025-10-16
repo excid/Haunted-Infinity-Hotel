@@ -54,21 +54,20 @@ class HilbertHotel:
         if self.is_empty(room):
             print(f"❌ Room {room} is already Empty.")
             return
-        
-        try:
-            if not (self.existing_chanel[hotel.decode(room)[0]] == -1 or self.existing_chanel[hotel.decode(room)[0]] == 0):
-                self.existing_chanel[hotel.decode(room)[0]] -= 1
-        except:
-            pass
             
         try:
             self.exceptional_room.add(room)
         except:
             pass
+        
         try:
             self.force_occupied.remove(room)
         except:
             pass
+        
+        print(room)
+        
+        print(self.exceptional_room)
             
     def is_empty(self, room):
         incoming_path = self.decode(room)
@@ -103,34 +102,26 @@ class HilbertHotel:
 
 
     def save_report_to_file(self, filepath: str):
-        """
-        Saves a human-readable report.
-        Automatically determines the number of rooms to save based on the
-        highest-occupied room from a finite channel, up to a fixed cap.
-        """
-        # --- Automatic Calculation of Rooms to Save ---
-        
-        # 1. Find all channels with a finite number of guests.
-        finite_channels = {
-            ch: num_guests for ch, num_guests in self.existing_chanel.items() 
-            if num_guests != -1 and num_guests > 0
-        }
-
-        calculated_highest_room = 0
+        finite_channels = {ch: num for ch, num in self.existing_chanel.items() if num > 0}
+        highest_from_channels = 0
         if finite_channels:
-            highest_room_per_channel = [self.encode(ch, num_guests - 1) for ch, num_guests in finite_channels.items()]
-            calculated_highest_room = max(highest_room_per_channel)
+            rooms = [self.encode(ch, num - 1) for ch, num in finite_channels.items()]
+            if rooms: highest_from_channels = max(rooms)
 
+        # 2. คำนวณห้องสูงสุดจาก Set ข้อยกเว้น
+        all_manual_rooms = list(self.exceptional_room) + list(self.force_occupied)
+        highest_from_manual = max(all_manual_rooms) if all_manual_rooms else 0
+
+        # 3. หาค่าสูงสุดจากทุกแหล่ง
+        calculated_highest_room = max(highest_from_channels, highest_from_manual)
         max_room_to_scan = min(calculated_highest_room, self.ROOM_CAP)
 
         try:
             with open(filepath, 'w') as f:
                 f.write("# Hilbert Hotel Room Report\n")
-                f.write("# This section contains the core state data.\n")
-                f.write(f"INFINITE_CHANNELS: {bool(self.chanel_input_mode)}\n")
-                infinite_guest_ch = [ch for ch, num in self.existing_chanel.items() if num == -1]
-                f.write(f"INFINITE_GUESTS_IN_CHANNEL: {infinite_guest_ch}\n")
+                f.write(f"EXISTING_CHANNELS: {self.existing_chanel}\n")
                 f.write(f"EXCEPTIONAL_EMPTY_ROOMS: {self.exceptional_room}\n")
+                f.write(f"FORCED_OCCUPIED_ROOMS: {self.force_occupied}\n") # <-- บันทึกข้อมูลใหม่
                 f.write("---\n")
 
                 for room_id in range(max_room_to_scan + 1):
@@ -219,19 +210,11 @@ while True:
             if hotel.is_empty(room):
                 print("Occupied Guest into room :", room)
                 hotel.exceptional_room.remove(room) if room in hotel.exceptional_room else None
-                ch, s = hotel.decode(room)
+                
                 hotel.force_occupied.add(room)
-                try :
-                    hotel.existing_chanel[ch] += 1
-                except:
-                    hotel.existing_chanel[ch] = 1
-                print(ch, hotel.existing_chanel[ch])
-                if s != 0:
-                    assign_room = hotel.encode(ch, hotel.existing_chanel[ch] - 1)
-                    if not assign_room in hotel.force_occupied:
-                        hotel.exceptional_room.add(assign_room)
+                
+                hotel.exceptional_room.discard(room)
 
-                print(hotel.exceptional_room)
                 last_operation_time = time.perf_counter() - start_time
                 print(f"Operation complete with {last_operation_time} second")
             else:
