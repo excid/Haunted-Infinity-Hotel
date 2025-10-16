@@ -1,581 +1,295 @@
-import time  # stdlib time utilities; used for high‑precision timing via perf_counter
-import os    # for OS‑specific line separators (os.linesep) and file IO
-from bisect import bisect_right  # binary search to keep parallel indexes sorted
-from typing import Dict, List, Optional, Tuple  # type hints for readability and tooling
-from math import prod  # multiply an iterable of ints (capacity product for hierarchy)
+import math
+import time
+import os
+import psutil
+import functools
+from tkinter import filedialog
 
 
-class _Segment:
-    __slots__ = ("start_id", "count", "old_offset", "hierarchy_data", "add_id", "original_start_id")
-    # __slots__ saves memory by fixing attribute set; avoids per‑instance __dict__
+def timing_decorator(func):
+    @functools.wraps(func)
+    def wrapper(*args, **kwargs):
+        start_time = time.perf_counter()  # Start the timer
+        result = func(*args, **kwargs)    # Call the original function
+        end_time = time.perf_counter()    # Stop the timer
+        elapsed_time = end_time - start_time
+        print(f"Executing '{func.__name__}' took {elapsed_time:.4f} seconds.")
+        return result
+    return wrapper
 
-    def __init__(self, start_id: int, count: int, old_offset: int, 
-                 hierarchy_data: List[int], add_id: int, original_start_id: int):
-        self.start_id = start_id          # first guest id in this contiguous segment
-        self.count = count                # how many guests are in this segment
-        self.old_offset = old_offset      # room mapping base: room = offset - (old_offset + idx)
-        self.hierarchy_data = hierarchy_data  # capacities vector for the add batch
-        self.add_id = add_id              # identifier of the add batch this seg belongs to
-        self.original_start_id = original_start_id  # first gid of the original batch
-
-    @property
-    def end_id(self) -> int:
-        return self.start_id + self.count - 1  # last gid covered by this segment
-
-
-class HilbertHotelLazy:
-    MIN_ROOM = 1  # the lowest valid room number
-
+class HilbertHotel:
+    ROOM_CAP = 50000
     def __init__(self):
-        self.offset = 0                   # global offset for room mapping
-        self.next_id = 1                  # next fresh guest id to assign
-        self.channel_ranges: Dict[int, List[_Segment]] = {}  # add_id -> list of segments
-        self.next_add_id = 1              # next Add ID to allocate
-        self._idx_keys: List[int] = []    # parallel index: sorted list of seg.start_id values
-        self._idx_segs: List[_Segment] = []  # segments aligned with _idx_keys
-        self.last_timings: Dict[str, float] = {}  # name -> last measured seconds
+        self.existing_chanel = {}
+        self.exceptional_room = []
+        self.chanel_input_mode = 0 #0 for finite chanel, 1 for infinite chanel
 
-    def _tstart(self) -> float:
-        return time.perf_counter()        # fast monotonic timer start
-
-    def _tend(self, name: str, t0: float) -> None:
-        t1 = time.perf_counter()          # end timestamp
-        dt = t1 - t0                      # duration
-        self.last_timings[name] = dt      # record by function name
-        print(f"⏱ {name}: {dt:.6f}s")   # print timing in a consistent format
-
-    def _index_insert(self, seg: _Segment) -> None:
-        pos = bisect_right(self._idx_keys, seg.start_id)  # find insertion point keeping keys sorted
-        self._idx_keys.insert(pos, seg.start_id)          # insert key at matched position
-        self._idx_segs.insert(pos, seg)                   # insert segment in parallel list
-
-    def _index_remove(self, seg: _Segment) -> None:
-        # Remove a specific segment from the parallel index, even if duplicate start_ids exist.
-        lo = bisect_right(self._idx_keys, seg.start_id) - 1  # last index whose key <= seg.start_id
-        if lo < 0:  # not found by key; fallback to identity scan
-            for j, s in enumerate(self._idx_segs):
-                if s is seg:
-                    self._idx_keys.pop(j); self._idx_segs.pop(j); return
-            return
-        while lo >= 0 and self._idx_keys[lo] == seg.start_id: lo -= 1  # back up before equal run
-        lo += 1; i = lo
-        while i < len(self._idx_keys) and self._idx_keys[i] == seg.start_id:
-            if self._idx_segs[i] is seg:  # exact object identity
-                self._idx_keys.pop(i); self._idx_segs.pop(i); return
-            i += 1
-        # If we still didn't find it (e.g., key drifted), do a last‑chance scan
-        for j, s in enumerate(self._idx_segs):
-            if s is seg:
-                self._idx_keys.pop(j); self._idx_segs.pop(j); return
-
-    def _index_find_segment_by_gid(self, gid: int) -> Optional[_Segment]:
-        # Locate the segment whose [start_id, end_id] covers gid, using the start_id index.
-        i = bisect_right(self._idx_keys, gid) - 1  # candidate segment whose start_id <= gid
-        if i < 0: return None
-        seg = self._idx_segs[i]
-        return seg if seg.start_id <= gid <= seg.end_id else None
-
-    def _room_interval(self, seg: _Segment) -> Tuple[int, int]:
-        # For this segment, compute the contiguous room range [rmin, rmax] it occupies.
-        rmin = self.offset - (seg.old_offset + seg.count)  # room at idx = count
-        rmax = self.offset - (seg.old_offset + 1)          # room at idx = 1
-        return rmin, rmax
-
-    def _runs_by_room(self):
-        # Build a list of all segments with their room intervals and coalesce into contiguous runs.
-        items = []
-        for seg in self._idx_segs:  # iterate in start_id order (not necessarily room order)
-            rmin, rmax = self._room_interval(seg)
-            items.append((rmin, rmax, seg))
-        if not items: return []
-        items.sort(key=lambda x: x[0])  # sort by rmin (ascending rooms)
-        runs = []; cur_segs = []
-        cur_rmin, cur_rmax, cur_seg = items[0]
-        cur_segs.append((cur_seg, cur_rmin, cur_rmax))
-        for rmin, rmax, seg in items[1:]:
-            if rmin == cur_rmax + 1:            # contiguous to previous run
-                cur_segs.append((seg, rmin, rmax)); cur_rmax = rmax
-            else:                                # gap starts a new run
-                runs.append((cur_segs[0][1], cur_rmax, cur_segs))
-                cur_segs = [(seg, rmin, rmax)]; cur_rmin, cur_rmax = rmin, rmax
-        runs.append((cur_segs[0][1], cur_rmax, cur_segs))  # push final run
-        return runs
-
-    def add(self, hierarchy_str: str) -> bool:
-        t0 = self._tstart()  # start timing
-        try:
-            hierarchy_data = [int(x) for x in hierarchy_str.split('/')]
-            
-            if not hierarchy_data: 
-                raise ValueError
-
-            count = prod(hierarchy_data)
-            if count == 0:
-                print("⚠️ Cannot add 0 guests.")
-                self._tend("add", t0)
-                return False
-
-        except ValueError:
-            # บล็อกนี้จะจับ Error ได้ทั้งกรณีแปลงเป็น int ไม่ได้ และกรณีที่ไม่ครบ 5 ตัว
-            print("❌ Invalid hierarchy format. Example: '10/10/10/10/...'")
-            self._tend("add", t0)
-            return False
-
-        start_id = self.next_id         # first gid in this batch
-        self.next_id += count           # advance global gid counter
-
-        current_add_id = self.next_add_id  # assign an Add ID for this batch
-        self.next_add_id += 1
-
-        runs = self._runs_by_room()     # snapshot contiguous occupied room runs
-
-        # Create the initial segment that represents the whole batch in gid space.
-        new_seg = _Segment(
-            start_id=start_id,
-            count=count,
-            old_offset=self.offset - (self.MIN_ROOM + count),  # places the batch in rooms 1..count if empty
-            hierarchy_data=hierarchy_data,
-            add_id=current_add_id,
-            original_start_id=start_id
-        )
-
-        self.channel_ranges[current_add_id] = [new_seg]  # store under its Add ID (single seg initially)
-        self._index_insert(new_seg)                      # index so we can search by gid fast
-
-        # If rooms are already occupied, shift occupied runs by the residual to make space for the new guests
-        if runs:
-            leading_gap = max(0, runs[0][0] - self.MIN_ROOM)  # free rooms before the first run
-            residual = max(0, count - leading_gap)            # how much we still need to push existing runs
-            for i, (run_rmin, run_rmax, segtriples) in enumerate(runs):
-                if residual <= 0: break
-                for seg, _, _ in segtriples:
-                    seg.old_offset -= residual  # shifting mapping: larger old_offset -> lower room; subtract moves them up
-                if i + 1 < len(runs):
-                    next_rmin = runs[i + 1][0]
-                    hole_after = max(0, next_rmin - (run_rmax + 1))  # gap between runs absorbs some residual
-                    residual = max(0, residual - hole_after)
-                else:
-                    residual = 0
-
-        print(f"✅ Added {count} guests from hierarchy '{hierarchy_str}' (Add ID: {current_add_id})")
-        self._tend("add", t0)  # stop timing + print
-        return True
+    def encode(self, channel: int, guest: int) -> int | None:
+        if channel == -1 or guest == -1:
+            return None
+        return (channel + guest) * (channel + guest + 1) // 2 + guest
     
-    def add_manual(self, room_number: int) -> bool:
-        """
-        Insert exactly one guest into the specified room *without moving anyone else*.
-        Succeeds only if the room is currently empty.
-        """
-        t0 = self._tstart()
+    def decode(self, z):
+        if z is None:
+            return -1, -1
+        w = int((math.sqrt(8 * z + 1) - 1) // 2)
+        t = w * (w + 1) // 2
+        guest = z - t
+        channel = w - guest
+        return channel, guest
 
-        # Validate room and ensure it's empty
-        if room_number < self.MIN_ROOM:
-            print(f"❌ Room must be >= {self.MIN_ROOM}.")
-            self._tend("add_manual", t0)
-            return False
-
-        if self.search_by_room(room_number) is not None:
-            print(f"❌ Operation failed. Room {room_number} is already occupied.")
-            self._tend("add_manual", t0)
-            return False
-
-        # Create a new 1‑guest segment that maps precisely to room_number
-        start_id = self.next_id
-        self.next_id += 1
-
-        current_add_id = self.next_add_id
-        self.next_add_id += 1
-
-        # For a single guest (idx=1): room = -(old_offset + 1) + offset => old_offset = offset - room - 1
-        new_old_offset = self.offset - room_number - 1
-
-        new_seg = _Segment(
-            start_id=start_id,
-            count=1,
-            old_offset=new_old_offset,
-            hierarchy_data=[1],            # a degenerate 1‑element hierarchy
-            add_id=current_add_id,
-            original_start_id=start_id
-        )
-
-        self.channel_ranges[current_add_id] = [new_seg]  # register under its Add ID
-        self._index_insert(new_seg)                      # index for fast lookup
-
-        print(f"✅ Manually added guest G{start_id} to empty Room {room_number}")
-        self._tend("add_manual", t0)
-        return True
-
-
-    def search_by_hierarchy(self, add_id: int, address_str: str) -> Optional[Tuple[str, int]]:
-        t0 = self._tstart()
-        segments = self.channel_ranges.get(add_id)
-        if not segments:
-            self._tend("search_by_hierarchy", t0); return None
-
-        master_seg = segments[0]
-        original_start_id = master_seg.original_start_id
-        hierarchy_data = master_seg.hierarchy_data
-
-        try:
-            address = [int(x) - 1 for x in address_str.split('/')]
-            if len(address) != len(hierarchy_data):
-                self._tend("search_by_hierarchy", t0); return None
-        except (ValueError, IndexError):
-            self._tend("search_by_hierarchy", t0); return None
-
-        # O(m) linear index via stride accumulation
-        linear_idx = 0
-        stride = 1
-        for i, a in enumerate(address):
-            cap = hierarchy_data[i]
-            if not (0 <= a < cap):
-                self._tend("search_by_hierarchy", t0); return None
-            linear_idx += a * stride
-            stride *= cap
-
-        target_gid = original_start_id + linear_idx
-        seg = self._index_find_segment_by_gid(target_gid)   # O(log s)
-        if not seg:
-            self._tend("search_by_hierarchy", t0); return None
-
-        local_idx = target_gid - seg.start_id + 1
-        room = (-(seg.old_offset + local_idx)) + self.offset
-        self._tend("search_by_hierarchy", t0)
-        return f"G{target_gid}", room
-
-    def delete_guest(self, identifier: str) -> bool:
-        t0 = self._tstart()
-        gid: Optional[int] = None
-        if identifier.startswith(("G", "g")):
-            try:
-                gid = int(identifier[1:])  # parse like "G123"
-            except ValueError:
-                print("❌ Invalid guest id.")
-                self._tend("delete_guest", t0)
-                return False
-        else:
-            try:
-                room = int(identifier)  # treat as room number
-            except ValueError:
-                print("❌ Invalid input for delete.")
-                self._tend("delete_guest", t0)
-                return False
-            gid_str = self.search_by_room(room)  # find who is in that room
-            if not gid_str:
-                print("❌ No guest found in that room.")
-                self._tend("delete_guest", t0)
-                return False
-            gid = int(gid_str[1:])
-
-        seg = self._index_find_segment_by_gid(gid)  # find the segment containing gid
-        if not seg:
-            print("❌ Guest not found.")
-            self._tend("delete_guest", t0)
-            return False
-
-        add_id = seg.add_id
-        seg_list = self.channel_ranges.get(add_id)  # get that batch’s segment list
-        if seg_list is None:
-            print("❌ Guest not found in any add group.")
-            self._tend("delete_guest", t0)
-            return False
-
-        try:
-            i = seg_list.index(seg)  # index of the segment inside its batch list
-        except ValueError:
-            print("❌ Guest not found.")
-            self._tend("delete_guest", t0)
-            return False
-
-        left_len  = gid - seg.start_id           # number of entries to the left of gid in this segment
-        right_len = seg.end_id - gid             # number of entries to the right
-
-        if left_len == 0 and right_len == 0:     # the segment is a single element: remove it entirely
-            self._index_remove(seg); seg_list.pop(i)
-        elif left_len == 0:                      # removing the first element of the segment
-            self._index_remove(seg)
-            seg.start_id += 1; seg.count -= 1; seg.old_offset += 1  # shrink from the left
-            self._index_insert(seg)
-        elif right_len == 0:                     # removing the last element: shrink count
-            seg.count -= 1
-        else:
-            # Split the segment into left and right parts, skipping the deleted gid in the middle
-            right_start_id = gid + 1
-            right_old_off  = seg.old_offset + (left_len + 1)  # skip left_len + deleted one
-
-            self._index_remove(seg)
-            seg.count = left_len               # keep left part in place
-            self._index_insert(seg)
-
-            right_seg = _Segment(
-                start_id=right_start_id,
-                count=right_len,
-                old_offset=right_old_off,
-                hierarchy_data=seg.hierarchy_data,
-                add_id=seg.add_id,
-                original_start_id=seg.original_start_id
-            )
-            seg_list.insert(i + 1, right_seg)  # insert right part after left in the batch list
-            self._index_insert(right_seg)      # and index it
-
-        if seg_list: seg_list[:] = [s for s in seg_list if s.count > 0]  # drop any empty fragments
-        if not seg_list:
-            del self.channel_ranges[add_id]    # remove empty batch entry
-
-        print(f"✅ Deleted guest G{gid}")
-        self._tend("delete_guest", t0)
-        return True
-
-    def snapshot(self, limit: Optional[int] = 100, page_size: int = 1000) -> None:
-        """
-        Print a room‑sorted snapshot as a single *block*, but chunked to avoid
-        terminal/UI truncation. Uses os.linesep instead of literal '\n'.
-        - limit: max rows to print (None => unlimited)
-        - page_size: how many rows per chunked print (avoid huge single‑print)
-        """
-        t0 = self._tstart()
-        rows = []
-        for add_id, segments in self.channel_ranges.items():      # iterate batches
-            for seg in segments:                                  # iterate segs in batch
-                for idx in range(1, seg.count + 1):               # 1..count inclusive
-                    gid = seg.start_id + idx - 1
-                    room = (-(seg.old_offset + idx)) + self.offset
-                    rows.append((room, gid, add_id, seg.hierarchy_data))
-        rows.sort(key=lambda r: r[0])  # order by room ascending
-
-        header = [
-            "=== Snapshot (room-sorted; program-held data) ===",
-            "Format: Channel <add_id> | Hierachy <hierarchy_data> | Room <room> | Guest <gid>",
-        ]
-        print(*header, sep=os.linesep)  # print header lines as one block
-
-        # Build body lines but print in chunks (avoids truncation in some terminals/UIs)
-        body_lines = []
-        count = 0
-        for (room, gid, add_id, hierarchy_data) in rows:
-            if limit is not None and count >= limit:  # respect limit if set
-                break
-            body_lines.append(f"Channel {add_id} | Hierarchy {hierarchy_data} | Room {room} | Guest G{gid}")
-            count += 1
-
-        for i in range(0, len(body_lines), page_size):  # chunked output
-            chunk = body_lines[i:i + page_size]
-            print(*chunk, sep=os.linesep)
-
-        self._tend("snapshot", t0)
-
-    def save_to_file(self, filename: str) -> None:
-        """
-        O(N log N) writer: Collects all guest data, sorts by room, then writes to file.
-        """
-        t0 = self._tstart()
-
-        # --- ฟังก์ชัน Helper ภายใน (เหมือนเดิม) ---
-        def to_digits0(temp: int, caps: List[int]) -> List[int]:
-            if len(caps) == 1: return [temp]
-            digs = []
-            for cap in caps[:-1]:
-                digs.append(temp % cap)
-                temp //= cap
-            digs.append(temp)
-            return digs
-
-        # <<< ส่วนที่แก้ไข: เราจะรวบรวมข้อมูลทั้งหมดใส่ใน List นี้ก่อน >>>
-        all_guest_data = []
-
-        # --- ขั้นตอนที่ 1: รวบรวมข้อมูลทั้งหมด (ยังไม่เขียน) ---
-        for add_id, segments in self.channel_ranges.items():
-            for seg in segments:
-                caps = seg.hierarchy_data
-                base0 = seg.start_id - seg.original_start_id
-                digs0 = to_digits0(base0, caps)
-                gid = seg.start_id
-                old_off = seg.old_offset
-
-                for idx in range(1, seg.count + 1):
-                    # คำนวณข้อมูลของแขกแต่ละคน
-                    parts = [str(d + 1) for d in digs0]
-                    hier_str = "/".join(parts)
-                    room = self.offset - (old_off + idx)
-                    
-                    # เพิ่มข้อมูล (room, add_id, hier_str, gid) ลงใน List กลาง
-                    all_guest_data.append((room, add_id, hier_str, gid))
-
-                    # เตรียมข้อมูลสำหรับแขกคนถัดไป
-                    # (ใช้การ copy list เพื่อไม่ให้กระทบกับการคำนวณของแขกคนอื่น)
-                    next_digs = list(digs0)
-                    L = len(next_digs)
-                    for i in range(L):
-                        next_digs[i] += 1
-                        if next_digs[i] < caps[i]: break
-                        next_digs[i] = 0
-                    digs0 = next_digs
-                    gid += 1
-        
-        # --- ขั้นตอนที่ 2: เรียงลำดับข้อมูลทั้งหมดตามหมายเลขห้อง ---
-        all_guest_data.sort(key=lambda x: x[0])
-
-        # --- ขั้นตอนที่ 3: เขียนข้อมูลที่เรียงแล้วลงไฟล์ ---
-        with open(filename, "w", encoding="utf-8") as f:
-            f.write("Channel | Hierarchy | Room | Guest\n")
-            for room, add_id, hier_str, gid in all_guest_data:
-                f.write(f"Channel {add_id} | {hier_str} | Room {room} | Guest G{gid}\n")
-
-        print(f"💾 Data saved to file {filename}")
-        self._tend("save_to_file", t0)
-
-
-    def memory_used(self) -> int:
-        t0 = self._tstart()
-        size = 0
-        size += self.channel_ranges.__sizeof__()  # overhead of dict container
-        size += self._idx_keys.__sizeof__()       # overhead of keys list
-        size += self._idx_segs.__sizeof__()       # overhead of segs list
-        for v in self.channel_ranges.values():
-            size += v.__sizeof__()                # overhead of each batch’s list container
-        self._tend("memory_used", t0)
-        return size
-
-    def show_last_timings(self) -> None:
-        t0 = self._tstart()
-        if not self.last_timings:
-            print("(no timings recorded yet)")
-            self._tend("show_last_timings", t0)
-            return
-        for fn, t in self.last_timings.items():
-            print(f"{fn}: {t:.6f} seconds")
-        self._tend("show_last_timings", t0)
-
-    def search_by_guest(self, gid: int) -> Optional[int]:
-        t0 = self._tstart()
-        seg = self._index_find_segment_by_gid(gid)
-        if not seg:
-            self._tend("search_by_guest", t0)
-            return None
-        idx = gid - seg.start_id + 1
-        room = (-(seg.old_offset + idx)) + self.offset
-        self._tend("search_by_guest", t0)
-        return room
-
-    def search_by_room(self, room: int) -> Optional[str]:
-        t0 = self._tstart()
-        want = self.offset - room                   # rearranged mapping to solve for idx
-        for seg in self._idx_segs:                  # scan segments in start_id order
-            idx = want - seg.old_offset            # candidate 1‑based index in this segment
-            if 1 <= idx <= seg.count:              # if in range, we found the resident
-                gid = seg.start_id + idx - 1
-                self._tend("search_by_room", t0)
-                return f"G{gid}"
-        self._tend("search_by_room", t0)
-        return None
-
-    def get_guest_address(self, gid: int) -> Optional[Tuple[int, str]]:
-        t0 = self._tstart()
-        seg = self._index_find_segment_by_gid(gid)
-        if not seg:
-            self._tend("get_guest_address", t0)
-            return None
-
-        add_id = seg.add_id
-        hierarchy_capacities = seg.hierarchy_data
-
-        relative_id_0 = gid - seg.original_start_id  # 0‑based position within the original batch
-
-        positions_0_based = []
-        temp_id = relative_id_0
-
-        if len(hierarchy_capacities) == 1:
-            positions_0_based.append(temp_id)  # trivial case of single dimension
-        else:
-            # Convert linear index to mixed‑radix digits using capacities as bases (except last)
-            for capacity in hierarchy_capacities[:-1]:
-                position_at_level = temp_id % capacity
-                positions_0_based.append(position_at_level)
-                temp_id = temp_id // capacity
-            positions_0_based.append(temp_id)  # remaining goes to the last level
-
-        positions_1_based = [p + 1 for p in positions_0_based]  # convert to 1‑based human format
-        address_str = "/".join(map(str, positions_1_based))
-
-        self._tend("get_guest_address", t0)
-        return (add_id, address_str)
-
-
-# ------------------------------
-# main loop (English interface)
-# ------------------------------
-if __name__ == "__main__":
-    hotel = HilbertHotelLazy()  # create a new hotel instance
-    while True:
-        print("\n=== Hilbert Hotel ===")
-        print("Enter Number for Available commands: (To add, example: 1 10/10/10/10/1)")
-        print("1.  add <guest/bus/plane/ship/port...>")
-        print("2.  add_manual <room_number>")
-        print("3.  delete <guest_id | room_number>")
-        print("4.  find_guest <guest_id_number>")
-        print("5.  find_room <room_number>")
-        print("6.  find_hier <add_id> <g_idx/b_idx/p_idx...>")
-        print("7.  get_address <guest_id>")
-        print("8.  snapshot")
-        print("9.  save <filename>")
-        print("10.  mem")
-        print("11.  timings")
-        print("12.  exit")
-
-        try:
-            cmd = input("> ").strip().split()  # read a line, strip spaces, split by whitespace
-        except (EOFError, KeyboardInterrupt): break  # exit on Ctrl+D / Ctrl+C
-        if not cmd: continue
-        
-        command = cmd[0]
-        if command == "12": break                                 # explicit exit
-        elif command == "1" and len(cmd) == 2:
-            hotel.add(cmd[1])  # e.g., "1 10/10/10/10/10" ; here cmd[1] is the hierarchy string
-        elif command == "2" and len(cmd) == 2:
-            try:
-                room_num = int(cmd[1])
-                hotel.add_manual(room_num)
-            except ValueError:
-                print("❌ Room number must be an integer.")
-        elif command == "3" and len(cmd) == 2:
-            hotel.delete_guest(cmd[1])
-        elif command == "4" and len(cmd) == 2:
-             try:
-                gid = int(cmd[1])
-                room = hotel.search_by_guest(gid)
-                print(f"G{gid} -> Room {room}" if room is not None else "Guest not found")
-             except ValueError: print("❌ Guest ID must be an integer.")
-        elif command == "5" and len(cmd) == 2:
-            try:
-                gid = hotel.search_by_room(int(cmd[1]))
-                print(f"Room {cmd[1]} -> {gid}" if gid else "No guest in this room")
-            except ValueError: print("❌ Room number must be an integer.")
-        elif command == "6" and len(cmd) == 3:
-            try:
-                add_id, address_str = int(cmd[1]), cmd[2]
-                result = hotel.search_by_hierarchy(add_id, address_str)
-                print(f"Hierarchy search -> {result}" if result else "Not found")
-            except ValueError: print("❌ add_id must be an integer.")
-        elif command == "7" and len(cmd) == 2:
-            try:
-                gid = int(cmd[1])
-                result = hotel.get_guest_address(gid)
-                if result:
-                    add_id, address = result
-                    print(f"✅ Guest G{gid} -> Add ID: {add_id}, Address: {address}")
-                else:
-                    print(f"❌ Guest G{gid} not found.")
-            except ValueError:
-                print("❌ Guest ID must be an integer.")
-        elif cmd[0] == "8":
-            hotel.snapshot()
-        elif cmd[0] == "9" and len(cmd) == 2:
-            hotel.save_to_file(cmd[1])
-        elif cmd[0] == "10":
-            print("Memory used:", hotel.memory_used())
-        elif cmd[0] == "11":
-            hotel.show_last_timings()
-        else:
-            print("Invalid command or wrong number of arguments.")
+    @timing_decorator
+    def display(self, map_size : tuple = (5,5)):
+        room_id = 0
+        for i in range(map_size[0]):
+            for j in range(map_size[1]):
+                ch_and_seat = self.decode(room_id)
+                print(f"R : {room_id} G: {(ch_and_seat[0] + 1, ch_and_seat[1] + 1) if not self.is_empty(room_id) else None}", end = " ")
+                room_id += 1
+            print("\n")
             
-    print("Thank you!")
+    @timing_decorator
+    def delete_by_room(self, room: int):
+        if self.is_empty(room):
+            print(f"❌ Room {room} is already Empty.")
+            return
+        
+        self.exceptional_room.append(room)
+            
+    def is_empty(self, room):
+        incoming_path = self.decode(room)
+        if room in self.exceptional_room:
+            return True
+        
+        if self.chanel_input_mode:
+            if len(self.existing_chanel) == 0:
+                return False
+            
+            elif incoming_path[0] > int(max(self.existing_chanel.keys())):
+                return False
+        
+        if incoming_path[0] not in self.existing_chanel:
+            return True
+        
+        if incoming_path[1] >= self.existing_chanel[incoming_path[0]] and self.existing_chanel[incoming_path[0]] != -1:
+            return True
+        
+        return False
+    
+    def _memory_use(self):
+        process = psutil.Process(os.getpid())
+        memory_info = process.memory_info()
+
+        print(f"RSS Memory: {memory_info.rss / (1024 * 1024):.2f} MB")
+
+        print(f"VMS Memory: {memory_info.vms / (1024 * 1024):.2f} MB")
+
+
+    def save_report_to_file(self, filepath: str):
+        """
+        Saves a human-readable report.
+        Automatically determines the number of rooms to save based on the
+        highest-occupied room from a finite channel, up to a fixed cap.
+        """
+        # --- Automatic Calculation of Rooms to Save ---
+        
+        # 1. Find all channels with a finite number of guests.
+        finite_channels = {
+            ch: num_guests for ch, num_guests in self.existing_chanel.items() 
+            if num_guests != -1 and num_guests > 0
+        }
+
+        calculated_highest_room = 0
+        if finite_channels:
+            # 2. For each finite channel, find the room of its last guest.
+            # The last guest in a channel with `num_guests` is at index `num_guests - 1`.
+            highest_room_per_channel = [self.encode(ch, num_guests - 1) for ch, num_guests in finite_channels.items()]
+            # 3. The highest room overall is the maximum of these.
+            calculated_highest_room = max(highest_room_per_channel)
+
+        # 4. Use the calculated value or the cap, whichever is smaller.
+        max_room_to_scan = min(calculated_highest_room, self.ROOM_CAP)
+
+        # --- The rest of the function remains the same ---
+        try:
+            with open(filepath, 'w') as f:
+                # ... (the entire file writing logic is unchanged) ...
+                # --- Write Header ---
+                f.write("# Hilbert Hotel Room Report\n")
+                f.write("# This section contains the core state data.\n")
+                f.write(f"INFINITE_CHANNELS: {bool(self.chanel_input_mode)}\n")
+                infinite_guest_ch = [ch for ch, num in self.existing_chanel.items() if num == -1]
+                f.write(f"INFINITE_GUESTS_IN_CHANNEL: {infinite_guest_ch}\n")
+                f.write(f"EXCEPTIONAL_EMPTY_ROOMS: {self.exceptional_room}\n")
+                f.write("---\n")
+
+                # --- Write Body (Room List) ---
+                for room_id in range(max_room_to_scan + 1):
+                    if not self.is_empty(room_id):
+                        ch, guest = self.decode(room_id)
+                        f.write(f"R : {room_id} G: {(ch + 1, guest + 1)}\n")
+                    else:
+                        f.write(f"R : {room_id} G: None\n")
+            
+            print(f"✅ Report automatically generated for rooms 0-{max_room_to_scan} and saved to '{filepath}'")
+
+        except Exception as e:
+            print(f"❌ Error saving report: {e}")
+    
+hotel = HilbertHotel()
+last_operation_time = 0
+
+i = 0
+while True:
+    try:
+        print("\n=== Hilbert Hotel ===\n")
+        print("Commands:")
+        print("  1. Add guest (channel, guest)")
+        print("  2. Manual Add (Room ID):")
+        print("  3. Manual Delete (Room ID):")
+        print("  4. Search Guest by room (Room Number)")
+        print("  5. Search Room by guest (chanel, guest)")
+        print("  6. display sample")
+        print("  7. show memory use")
+        print("  8. save to file ")
+        print("  9. exit")
+
+
+        
+        cmd = input("Enter command : ").strip().lower()
+        if cmd == "9":
+            break
+        elif cmd == "1":
+            exisiting_chanel = input("Do you want to add guest in existing chanel or custom channel adding? ? (y/n) : ")
+            if exisiting_chanel.lower() == 'y':
+                chanel = int(input("Enter chanel you wish to add : ")) - 1
+                start_time = time.perf_counter()
+                if chanel not in hotel.existing_chanel:
+                    print(f"chanel {chanel + 1} does not exist. It will be created.")
+                    hotel.existing_chanel[chanel] = 0
+                if hotel.existing_chanel[chanel] == -1:
+                    print(f"chanel {chanel} has infinite guest. You can not add more guest.")
+                    continue
+                start_time = time.perf_counter()
+                guest = int(input("Enter guest number you wish to add : "))
+                if guest == -1:
+                    print(f"chanel {chanel} will have infinite guest now.")
+                    hotel.existing_chanel[chanel] = -1
+                    continue
+                hotel.existing_chanel[chanel] += guest
+                last_operation_time = time.perf_counter() - start_time
+                print(f"Operation complete with {last_operation_time} second\n")
+                continue
+                
+            chanel = len(hotel.existing_chanel) - 1
+            ans = input("Are there infinite channel ? (y/n) : ").strip().lower()
+            if ans == 'y':
+                hotel.chanel_input_mode = 1
+            while True:
+                chanel += 1
+                if chanel in hotel.existing_chanel.keys():
+                    inp = int(input(f"Channel {chanel} have pre-existence with {'inf' if hotel.existing_chanel[chanel] == -1 else hotel.existing_chanel[chanel]} Guest\nPerforming this action will add guest to that channel | (-1 for infinity) (-2 to exit) :"))
+                    if hotel.existing_chanel[chanel] == -1:
+                        print("Channel Already have inf guest operation does not have valuable change skipping operation")
+                        continue
+                    else:
+                        hotel.existing_chanel[chanel] += inp
+                else:
+                    inp = int(input(f"Number of guest in channel {chanel + 1} | (-1 for infinity) (-2 to exit): ")) 
+                if inp == -2:
+                    break
+                start_time = time.perf_counter()
+                hotel.existing_chanel[chanel] = inp
+                last_operation_time = time.perf_counter() - start_time
+                print(f"Operation complete with {last_operation_time} second\n")
+                
+                
+        elif cmd == "2": #Add guest manually
+            room = int(input("Enter Room ID (or 'None' for infinite): "))
+            start_time = time.perf_counter()
+            if hotel.is_empty(room):
+                print("Occupied Guest into room :", room)
+                hotel.exceptional_room.remove(room) if room in hotel.exceptional_room else None
+                assign_guest_id = hotel.decode(room)
+                if assign_guest_id[0] in hotel.existing_chanel:
+                    hotel.existing_chanel[assign_guest_id[0]] += 1
+                else:
+                    hotel.existing_chanel[assign_guest_id[0]] = 1
+                last_operation_time = time.perf_counter() - start_time
+                print(f"Operation complete with {last_operation_time} second")
+            else:
+                print("Room is already occupied.")
+                last_operation_time = time.perf_counter() - start_time
+                print(f"Operation complete with {last_operation_time} second")
+                continue
+        
+        elif cmd == "3": #delete guest by room
+            room = int(input("Enter Room ID to delete : "))
+            hotel.delete_by_room(room)
+            
+                
+        elif cmd == "4": #find guest by room
+            z = input("Enter Room ID (or 'None' for infinite): ")
+            z = None if z.lower() == 'none' else int(z)
+            start_time = time.perf_counter()
+            if hotel.is_empty(z):
+                print("Empty Room")
+                last_operation_time = time.perf_counter() - start_time
+                print(f"Operation complete with {last_operation_time} second")
+                continue
+            print("Occupied by guest from (channel, seat):", hotel.decode(z))
+            last_operation_time = time.perf_counter() - start_time
+            print(f"Operation complete with {last_operation_time} second")
+            
+
+        elif cmd == "5": #find room by guest
+            ch, g = map(int, input("Enter (chanel, seat) : ").strip().split())
+            start_time = time.perf_counter()
+            if hotel.is_empty(hotel.encode(ch, g)):
+                print(f"Invalid Guest ID")
+                last_operation_time = time.perf_counter() - start_time
+                print(f"Operation complete with {last_operation_time} second")
+                continue
+            print(f" Guest from ch : {ch}, seat : {g} are in Room :", hotel.encode(ch - 1, g - 1))
+            last_operation_time = time.perf_counter() - start_time
+            print(f"Operation complete with {last_operation_time} second")
+        
+
+        elif cmd == "6": #display
+            print(hotel.existing_chanel)
+            dimension = input("Enter display dimension (rows cols) : ").strip().split()
+            if len(dimension) == 2:
+                try:
+                    rows = int(dimension[0])
+                    cols = int(dimension[1])
+                    hotel.display((rows, cols))
+                except:
+                    print("Invalid dimension input. Displaying default 5x5.")
+                    hotel.display()
+            else:
+                print("Invalid dimension input. Displaying default 5x5.")
+                hotel.display()
+
+
+        elif cmd == "7": #Show memory use
+            start_time = time.perf_counter()
+            hotel._memory_use()
+            last_operation_time = time.perf_counter() - start_time
+            print(f"Operation complete with {last_operation_time} second\n")
+
+
+        elif cmd == "8": # Save state as a report (now fully automatic)
+            filepath = filedialog.asksaveasfilename(
+                defaultextension=".txt",
+                filetypes=[("Text Files", "*.txt"), ("All Files", ".*")]
+            )
+            if filepath:
+                # The method now calculates the number of rooms by itself!
+                hotel.save_report_to_file(filepath)
+
+        else:
+            print("Unknown command. Please enter 'encode', 'decode', or 'exit'.")
+
+    except Exception as e:
+        print("Error:", e)
+        print("Please try again.")
